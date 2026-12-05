@@ -1,0 +1,6 @@
+{
+  "name": "Xadrez do Pato 3D",
+  "description": "Jogo de xadrez em 3D com visão diagonal superior, controles táteis intuitivos, oponente pato expressivo e estatísticas de partidas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
