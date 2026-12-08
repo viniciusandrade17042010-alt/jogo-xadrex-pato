@@ -3,9 +3,9 @@ import { DuckMood } from '../types/chess';
 type DuckClipKey = 'single' | 'call' | 'panicked';
 
 const DUCK_CLIP_URLS: Record<DuckClipKey, string> = {
-  single: '/sounds/duck_single.mp3',
-  call: '/sounds/duck_call.mp3',
-  panicked: '/sounds/duck_panicked.mp3',
+  single: `${import.meta.env.BASE_URL}sounds/duck_single.mp3`,
+  call: `${import.meta.env.BASE_URL}sounds/duck_call.mp3`,
+  panicked: `${import.meta.env.BASE_URL}sounds/duck_panicked.mp3`,
 };
 
 class SoundController {
