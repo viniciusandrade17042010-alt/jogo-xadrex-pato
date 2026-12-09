@@ -168,6 +168,7 @@ export const ChessViewport3D: React.FC<ChessViewport3DProps> = ({
   } | null>(null);
 
   const selectedSquareRef = useRef<Square | null>(null);
+  const castlingPairSquaresRef = useRef<Set<Square>>(new Set());
   const legalTargetsRef = useRef<Map<Square, Move>>(new Map());
   const prevFenRef = useRef<string>(fen);
 
@@ -506,6 +507,8 @@ export const ChessViewport3D: React.FC<ChessViewport3DProps> = ({
 
       // Check if we can smoothly animate from->to
       let movedPieceObj: ActivePieceObj | undefined;
+      let castlingRookObj: ActivePieceObj | undefined;
+      let castlingRookDestination: Square | null = null;
       if (animateMove && activePieces.has(animateMove.from)) {
         const candidate = activePieces.get(animateMove.from)!;
         const destTarget = desired.get(animateMove.to);
@@ -519,6 +522,31 @@ export const ChessViewport3D: React.FC<ChessViewport3DProps> = ({
             activePieces.delete(animateMove.to);
             dyingPieces.push({ group: capturedObj.group, timer: 0 });
           }
+        }
+      }
+
+      if (
+        animateMove &&
+        (animateMove.from === 'e1' || animateMove.from === 'e8') &&
+        (animateMove.to === 'g1' || animateMove.to === 'c1' ||
+          animateMove.to === 'g8' || animateMove.to === 'c8')
+      ) {
+        const rank = animateMove.from[1];
+        const kingSide = animateMove.to[0] === 'g';
+        const rookFrom = `${kingSide ? 'h' : 'a'}${rank}` as Square;
+        castlingRookDestination = `${kingSide ? 'f' : 'd'}${rank}` as Square;
+        const rook = activePieces.get(rookFrom);
+        const rookTarget = desired.get(castlingRookDestination);
+        if (
+          rook &&
+          rook.type === 'r' &&
+          rookTarget?.type === 'r' &&
+          rookTarget.color === rook.color
+        ) {
+          castlingRookObj = rook;
+          activePieces.delete(rookFrom);
+        } else {
+          castlingRookDestination = null;
         }
       }
 
@@ -559,6 +587,18 @@ export const ChessViewport3D: React.FC<ChessViewport3DProps> = ({
         movedPieceObj.animProgress = 0;
         tagPieceSquare(movedPieceObj.group, animateMove.to);
         nextActive.set(animateMove.to, movedPieceObj);
+      }
+
+      if (castlingRookObj && castlingRookDestination) {
+        const { x, z } = squareToWorld(castlingRookDestination);
+        castlingRookObj.square = castlingRookDestination;
+        castlingRookObj.animStartX = castlingRookObj.group.position.x;
+        castlingRookObj.animStartZ = castlingRookObj.group.position.z;
+        castlingRookObj.targetX = x;
+        castlingRookObj.targetZ = z;
+        castlingRookObj.animProgress = 0;
+        tagPieceSquare(castlingRookObj.group, castlingRookDestination);
+        nextActive.set(castlingRookDestination, castlingRookObj);
       }
 
       // Reuse unchanged pieces, remove stale ones
@@ -817,6 +857,7 @@ export const ChessViewport3D: React.FC<ChessViewport3DProps> = ({
       triggerDuckQuack: () => duck.triggerQuack(0.42),
       triggerBoardFlip: () => {
         selectedSquareRef.current = null;
+        castlingPairSquaresRef.current.clear();
         legalTargetsRef.current.clear();
         updateHighlights();
         overlayGroup.visible = false;
@@ -858,6 +899,7 @@ export const ChessViewport3D: React.FC<ChessViewport3DProps> = ({
     // Touch & Pointer Interaction (Tap-to-Move + Drag-and-Drop + Duck Slap)
     const raycaster = new THREE.Raycaster();
     let pointerDownSquare: Square | null = null;
+    let lastCastlingTap: { square: Square; time: number } | null = null;
     let isDragging = false;
     let dragPiece: ActivePieceObj | null = null;
     let downClientX = 0;
@@ -903,12 +945,30 @@ export const ChessViewport3D: React.FC<ChessViewport3DProps> = ({
       return null;
     };
 
+    const getCastlingMovesForSquare = (sq: Square): Move[] => {
+      const castleMoves = propsRef.current
+        .legalMovesFromSquare('e1')
+        .filter((move) => move.flags.includes('k') || move.flags.includes('q'));
+      if (sq === 'e1') {
+        const kingSide = castleMoves.find((move) => move.flags.includes('k'));
+        const queenSide = castleMoves.find((move) => move.flags.includes('q'));
+        return kingSide ? [kingSide] : queenSide ? [queenSide] : [];
+      }
+      return castleMoves.filter((move) => sq === (move.flags.includes('k') ? 'h1' : 'a1'));
+    };
+
     const selectSquare = (sq: Square | null) => {
       selectedSquareRef.current = sq;
+      castlingPairSquaresRef.current.clear();
       legalTargetsRef.current.clear();
       if (sq) {
         const moves = propsRef.current.legalMovesFromSquare(sq);
         moves.forEach((m) => legalTargetsRef.current.set(m.to as Square, m));
+        const castle = getCastlingMovesForSquare(sq)[0];
+        if (castle) {
+          castlingPairSquaresRef.current.add('e1');
+          castlingPairSquaresRef.current.add(castle.flags.includes('k') ? 'h1' : 'a1');
+        }
       }
       updateHighlights();
     };
@@ -1037,12 +1097,14 @@ export const ChessViewport3D: React.FC<ChessViewport3DProps> = ({
       const dropSq = getPointerSquare(e.clientX, e.clientY, !isDragging);
 
       if (isDragging && dragPiece) {
+        lastCastlingTap = null;
         const originSq = dragPiece.square;
         isDragging = false;
         dragPiece = null;
 
         if (dropSq && dropSq !== originSq && legalTargetsRef.current.has(dropSq)) {
           selectedSquareRef.current = null;
+          castlingPairSquaresRef.current.clear();
           legalTargetsRef.current.clear();
           updateHighlights();
           emitMove(originSq, dropSq);
@@ -1071,8 +1133,27 @@ export const ChessViewport3D: React.FC<ChessViewport3DProps> = ({
       }
 
       const currentSel = selectedSquareRef.current;
+      const castleMoves = getCastlingMovesForSquare(dropSq);
+      const now = performance.now();
+      if (
+        castleMoves.length > 0 &&
+        lastCastlingTap?.square === dropSq &&
+        now - lastCastlingTap.time <= 400
+      ) {
+        const castle = castleMoves[0];
+        lastCastlingTap = null;
+        selectedSquareRef.current = null;
+        castlingPairSquaresRef.current.clear();
+        legalTargetsRef.current.clear();
+        updateHighlights();
+        emitMove(castle.from as Square, castle.to as Square);
+        return;
+      }
+      lastCastlingTap = castleMoves.length > 0 ? { square: dropSq, time: now } : null;
+
       if (currentSel && legalTargetsRef.current.has(dropSq)) {
         selectedSquareRef.current = null;
+        castlingPairSquaresRef.current.clear();
         legalTargetsRef.current.clear();
         updateHighlights();
         emitMove(currentSel, dropSq);
@@ -1382,7 +1463,7 @@ export const ChessViewport3D: React.FC<ChessViewport3DProps> = ({
           piece.group.position.set(x, BOARD_TOP_Y + arcY, z);
         } else {
           const targetHoverY =
-            selSq === piece.square
+            selSq === piece.square || castlingPairSquaresRef.current.has(piece.square)
               ? BOARD_TOP_Y + 0.16 + Math.sin(elapsed * 4.5) * 0.025
               : BOARD_TOP_Y;
           piece.group.position.x = piece.targetX;
@@ -1487,6 +1568,7 @@ export const ChessViewport3D: React.FC<ChessViewport3DProps> = ({
     if (prevFenRef.current !== fen) {
       prevFenRef.current = fen;
       selectedSquareRef.current = null;
+      castlingPairSquaresRef.current.clear();
       legalTargetsRef.current.clear();
       sceneApiRef.current?.resetBoardFlip();
       sceneApiRef.current?.syncBoardFromFen(fen, lastMove);
